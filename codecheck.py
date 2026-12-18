@@ -4,10 +4,14 @@ from alpaca.data.timeframe import TimeFrame
 
 from datetime import datetime
 
-API_KEY = "PKFQLQNP2YEP3TDBLBZK4KLOQR"
-SECRET_KEY = "HDJDXuciMzoa9RfuLuEXRrcnS8k3pDcNmZY7qZMUzPZZ"
+from ml_system.config import (
+    ALPACA_API_KEY,
+    ALPACA_SECRET_KEY,
+    validate_alpaca_credentials,
+)
 
-client = StockHistoricalDataClient(API_KEY, SECRET_KEY)
+validate_alpaca_credentials()
+client = StockHistoricalDataClient(ALPACA_API_KEY, ALPACA_SECRET_KEY)
 
 # Request historical bars
 request_params = StockBarsRequest(

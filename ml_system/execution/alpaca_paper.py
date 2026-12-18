@@ -24,8 +24,11 @@ from ..config import (
     MAX_DRAWDOWN_PCT,
     PAPER_EQUITY,
     RISK_PER_TRADE_PCT,
+    MAX_GROSS_EXPOSURE_PCT,
+    CASH_RESERVE_TARGET_PCT,
     DATA_DIR,
 )
+from ..capital_config import enforce_no_live_orders
 from ..signals.baseline_rules import Signal
 
 log = logging.getLogger(__name__)
@@ -39,31 +42,41 @@ class AlpacaPaperTrader:
     ----------
     equity_cap : float
         Software-enforced equity limit (default $5K).
-        Even though Alpaca paper starts at $100K, this caps exposure.
     risk_pct : float
-        Percentage of equity_cap risked per trade (default 0.5%).
+        Percentage of equity_cap risked per trade (default 1.0% = $50).
+    cash_reserve_pct : float
+        Cash reserve target (default 10.0% = $500).
+    max_exposure_pct : float
+        Maximum gross exposure limit (default 100.0% = $5,000).
     """
 
     def __init__(
         self,
         equity_cap: float = PAPER_EQUITY,
         risk_pct: float = RISK_PER_TRADE_PCT,
+        cash_reserve_pct: float = CASH_RESERVE_TARGET_PCT,
+        max_exposure_pct: float = MAX_GROSS_EXPOSURE_PCT,
     ) -> None:
-        self.equity_cap = equity_cap
-        self.risk_pct = risk_pct / 100.0   # 0.5% → 0.005
+        enforce_no_live_orders()
+        self.equity_cap = float(equity_cap)
+        self.risk_pct = float(risk_pct) / 100.0           # 1.0% → 0.01
+        self.cash_reserve_pct = float(cash_reserve_pct) / 100.0  # 10% → 0.10
+        self.max_exposure_pct = float(max_exposure_pct) / 100.0  # 100% → 1.00
         self._client = None
         self._trade_log: list[dict] = []
         self._init_client()
 
     def _init_client(self) -> None:
+        enforce_no_live_orders()
         try:
             from alpaca.trading.client import TradingClient
+            # Strictly locked to paper mode (no live orders authorized)
             self._client = TradingClient(
                 ALPACA_API_KEY,
                 ALPACA_SECRET_KEY,
                 paper=True,
             )
-            log.info("Alpaca trading client initialised (paper mode)")
+            log.info("Alpaca trading client initialised (paper mode only)")
         except ImportError:
             log.warning(
                 "alpaca-py not installed — paper trading disabled. "
@@ -113,30 +126,35 @@ class AlpacaPaperTrader:
 
     def calculate_qty(self, signal: Signal) -> int:
         """
-        Calculate share quantity from risk budget.
-
-        risk_dollars = equity_cap × risk_pct
-        stop_distance = abs(entry - stop)
-        qty = floor(risk_dollars / stop_distance)
+        Calculate share quantity from MATS capital rules:
+        - Risk budget: equity_cap × risk_pct ($50 at $5,000 / 1.0%)
+        - Max gross exposure: equity_cap × max_exposure_pct ($5,000 at 100%)
+        - Cash reserve target: equity_cap × cash_reserve_pct ($500 at 10%)
+        - Deployable capital: min(max_gross_exposure, equity_cap * (1.0 - cash_reserve_pct)) ($4,500)
+        - Stop distance = abs(entry - stop)
+        - qty = min(floor(risk_dollars / stop_distance), floor(deployable_capital / entry_price))
         """
-        risk_dollars = self.equity_cap * self.risk_pct   # $25 at 5K/0.5%
+        risk_dollars = self.equity_cap * self.risk_pct
         stop_distance = abs(signal.entry_price - signal.stop_price)
 
-        if stop_distance <= 0:
-            log.warning("  Zero stop distance for %s — skipping", signal.symbol)
+        if stop_distance <= 0 or signal.entry_price <= 0:
+            log.warning("  Invalid stop distance or entry price for %s — skipping", signal.symbol)
             return 0
 
-        qty = int(risk_dollars / stop_distance)
-        # Floor at 1 share minimum, but respect notional cap
-        if qty < 1:
-            log.info("  Qty < 1 share for %s at $%.2f — skipping", signal.symbol, signal.entry_price)
+        risk_qty = int(risk_dollars / stop_distance)
+        if risk_qty < 1:
+            log.info("  Risk budget ($%.2f) insufficient for stop distance $%.2f on %s — skipping",
+                     risk_dollars, stop_distance, signal.symbol)
             return 0
 
-        # Notional cap: don't exceed equity_cap on a single position
-        max_notional_qty = int(self.equity_cap / signal.entry_price)
-        qty = min(qty, max_notional_qty)
+        deployable_capital = min(
+            self.equity_cap * self.max_exposure_pct,
+            self.equity_cap * (1.0 - self.cash_reserve_pct),
+        )
+        max_notional_qty = int(deployable_capital / signal.entry_price)
+        qty = min(risk_qty, max_notional_qty)
 
-        return qty
+        return max(0, qty)
 
     # ------------------------------------------------------------------
     # Order submission

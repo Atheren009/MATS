@@ -1,0 +1,34 @@
+{
+  "symbol": "SPY",
+  "n_blocks": 14,
+  "vol_blocks": 14,
+  "dir_blocks": 14,
+  "vol_head": {
+    "passed": 1,
+    "metric_name": "spearman_rank_corr",
+    "metric_value": 0.6244,
+    "metric_ci_lo": 0.4827,
+    "metric_ci_hi": 0.5724,
+    "benchmark_metric": 0.4798,
+    "accuracy": null,
+    "accuracy_ci_lo": null,
+    "accuracy_ci_hi": null,
+    "majority_baseline": null,
+    "brier_score": null,
+    "reason": "CI excludes 0 -- vol head PASSES"
+  },
+  "dir_head": {
+    "passed": 0,
+    "metric_name": "spearman_ic",
+    "metric_value": 0.0306,
+    "metric_ci_lo": -0.0083,
+    "metric_ci_hi": 0.0664,
+    "benchmark_metric": null,
+    "accuracy": 0.5357,
+    "accuracy_ci_lo": 0.525,
+    "accuracy_ci_hi": 0.5472,
+    "majority_baseline": 0.5495,
+    "brier_score": 0.2526,
+    "reason": "IC=0.0306 CI=[-0.0083,0.0664]  acc=0.5357 vs baseline=0.5495  Brier=0.2526  FAILS"
+  }
+}

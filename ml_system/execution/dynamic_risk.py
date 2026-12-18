@@ -18,6 +18,14 @@ import logging
 from dataclasses import dataclass
 from typing import Optional, Literal
 
+from ..capital_config import (
+    STARTING_EQUITY,
+    RISK_BUDGET_PER_TRADE_PCT,
+    MAX_GROSS_EXPOSURE_PCT,
+    CASH_RESERVE_TARGET_PCT,
+    enforce_no_live_orders,
+)
+
 log = logging.getLogger("dynamic_risk")
 
 
@@ -55,18 +63,25 @@ class DynamicRiskManager:
 
     def __init__(
         self,
-        initial_capital: float = 10_000.0,
+        initial_capital: float = STARTING_EQUITY,
         max_drawdown_pct: float = 10.0,
-        base_risk_pct: float = 1.0,
-        max_notional_pct: float = 50.0,
+        base_risk_pct: float = RISK_BUDGET_PER_TRADE_PCT * 100.0,
+        max_gross_exposure_pct: float = MAX_GROSS_EXPOSURE_PCT * 100.0,
+        cash_reserve_pct: float = CASH_RESERVE_TARGET_PCT * 100.0,
+        max_notional_pct: Optional[float] = None,
     ) -> None:
+        enforce_no_live_orders()
         self.initial_capital: float = float(initial_capital)
         self.current_cash: float = float(initial_capital)
         self.equity: float = float(initial_capital)
         self.high_water_mark: float = float(initial_capital)
         self.max_drawdown_pct: float = float(max_drawdown_pct)
         self.base_risk_pct: float = float(base_risk_pct)
-        self.max_notional_pct: float = float(max_notional_pct)
+        self.max_gross_exposure_pct: float = float(max_gross_exposure_pct)
+        self.cash_reserve_pct: float = float(cash_reserve_pct)
+        if max_notional_pct is not None:
+            self.max_gross_exposure_pct = float(max_notional_pct)
+        self.max_notional_pct = self.max_gross_exposure_pct
 
         # Drawdown tracking
         self.current_drawdown_pct: float = 0.0
@@ -198,14 +213,17 @@ class DynamicRiskManager:
         if qty < 1:
             return 0
 
-        # Max notional cap (e.g. 50% of account equity)
-        max_notional_cash = self.equity * (self.max_notional_pct / 100.0)
-        max_shares = int(max_notional_cash / entry_price) if entry_price > 0 else 0
-        qty = min(qty, max_shares)
+        # Max gross exposure cap (e.g. 100% of account equity = $5,000)
+        max_exposure_cash = self.equity * (self.max_gross_exposure_pct / 100.0)
 
-        # Cash check
-        if qty * entry_price > self.current_cash:
-            qty = int(self.current_cash / entry_price)
+        # Cash reserve target (e.g. 10% of account equity = $500 retained in cash)
+        cash_reserve_required = self.equity * (self.cash_reserve_pct / 100.0)
+        available_cash = max(0.0, self.current_cash - cash_reserve_required)
+
+        # Deployable capital constrained by exposure cap and cash reserve
+        deployable_cash = min(max_exposure_cash, available_cash)
+        max_shares = int(deployable_cash / entry_price) if entry_price > 0 else 0
+        qty = min(qty, max_shares)
 
         return max(0, qty)
 

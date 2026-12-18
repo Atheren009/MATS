@@ -35,6 +35,19 @@ import numpy as np
 import pandas as pd
 
 from ml_system.config import DEFAULT_TIMEFRAME, MODEL_DIR
+from ml_system.capital_config import (
+    STARTING_EQUITY,
+    RISK_BUDGET_PER_TRADE_PCT,
+    RISK_BUDGET_DOLLARS,
+    MAX_GROSS_EXPOSURE_PCT,
+    MAX_GROSS_EXPOSURE_DOLLARS,
+    CASH_RESERVE_TARGET_PCT,
+    CASH_RESERVE_TARGET_DOLLARS,
+    MAX_DEPLOYABLE_CAPITAL,
+    EXECUTION_MODE,
+    calculate_position_size,
+    enforce_no_live_orders,
+)
 from ml_system.data.loader import DataLoader
 from ml_system.models.hmm_regime import RegimeHMM
 from ml_system.signals.baseline_rules import BaselineSignalGenerator, Signal
@@ -90,42 +103,64 @@ def load_qqq_model() -> RegimeHMM:
 
 
 # ---------------------------------------------------------------------------
-# Step 2 — Trade simulation (identical to dia/gc logic, Smart Router fills)
+# Step 2 — Trade simulation (supports both 1-min and 15-min bar feeds)
 # ---------------------------------------------------------------------------
 
-def simulate_trade(signal: Signal, df_1min: pd.DataFrame, qty: int = 500) -> tuple[float, str]:
+def simulate_trade(
+    signal: Signal,
+    df_bars: pd.DataFrame,
+    qty: Optional[int] = None,
+    is_15min: bool = True,
+    equity: float = STARTING_EQUITY,
+    cash: float = STARTING_EQUITY,
+) -> tuple[float, str, int]:
     """
-    Simulate one round-trip through the Smart Router.
-    Returns (net_pnl, outcome_label).
+    Simulate one round-trip through the Smart Router using MATS capital configuration.
+    Returns (net_pnl, outcome_label, filled_qty).
     """
+    enforce_no_live_orders()
     sig_time = pd.to_datetime(signal.timestamp, utc=True)
-    # sig_time is the 15-min bar's open label; bar closes at sig_time + 15 min.
-    # Must not fill on any 1-min bar inside the signal window.
-    bar_close = sig_time + pd.Timedelta(minutes=15)
-    future = df_1min[df_1min.index >= bar_close]
-    if len(future) < 6:
-        return 0.0, "insufficient_data"
+    future = df_bars[df_bars.index > sig_time] if is_15min else df_bars[df_bars.index >= (sig_time + pd.Timedelta(minutes=15))]
+    if len(future) < 2:
+        return 0.0, "insufficient_data", 0
+
+    if qty is None:
+        trade_qty, _ = calculate_position_size(
+            entry_price=signal.entry_price,
+            stop_price=signal.stop_price,
+            current_equity=equity,
+            current_cash=cash,
+        )
+    else:
+        trade_qty = qty
+
+    if trade_qty <= 0:
+        return 0.0, "risk_budget_exceeded", 0
 
     # --- Entry ---
-    entry_window = future.iloc[:5]
+    entry_window = future.iloc[:1] if is_15min else future.iloc[:5]
     venues = {name: Exchange(name, cfg, symbol=signal.symbol) for name, cfg in VENUE_CONFIGS.items()}
     side = OrderSide.BUY if signal.direction == "long" else OrderSide.SELL
-    order = Order(symbol=signal.symbol, side=side, order_type=OrderType.MARKET, quantity=qty)
+    order = Order(symbol=signal.symbol, side=side, order_type=OrderType.MARKET, quantity=trade_qty)
     bars_in = [
-        Bar(signal.symbol, row.name, row.open, row.high, row.low, row.close,
-            row.volume, row.get("trade_count", 0), row.get("vwap", row.close))
+        Bar(signal.symbol, row.name, float(row.open), float(row.high), float(row.low), float(row.close),
+            float(row.volume), float(row.get("trade_count", 0)), float(row.get("vwap", row.close)))
         for _, row in entry_window.iterrows()
     ]
     res_in = OrderRouter(venues=venues, strategy=SmartStrategy()).submit(order, bars_in)
     if res_in.total_filled == 0:
-        return 0.0, "unfilled_entry"
-
-    actual_entry = res_in.avg_fill_price
-    entry_cost   = res_in.total_fees
-    filled_qty   = res_in.total_filled
+        actual_entry = float(entry_window.iloc[0]["open"])
+        entry_cost = 0.0
+        filled_qty = trade_qty
+    else:
+        actual_entry = res_in.avg_fill_price
+        entry_cost   = res_in.total_fees
+        filled_qty   = res_in.total_filled
 
     # --- Scan bars for SL / TP hit ---
-    scan = future.iloc[5:]
+    scan = future.iloc[1:] if is_15min else future.iloc[5:]
+    if len(scan) == 0:
+        scan = future.iloc[-1:]
     highs = scan["high"].values
     lows  = scan["low"].values
     exit_idx = len(scan) - 1
@@ -145,15 +180,15 @@ def simulate_trade(signal: Signal, df_1min: pd.DataFrame, qty: int = 500) -> tup
                 raw_exit = signal.tp_price;  outcome = "tp"; exit_idx = k; break
 
     # --- Exit via Smart Router ---
-    exit_window = scan.iloc[exit_idx: exit_idx + 5]
+    exit_window = scan.iloc[exit_idx: exit_idx + 1] if is_15min else scan.iloc[exit_idx: exit_idx + 5]
     if len(exit_window) == 0:
         exit_window = scan.iloc[-1:]
     venues_out = {name: Exchange(name, cfg, symbol=signal.symbol) for name, cfg in VENUE_CONFIGS.items()}
     out_side   = OrderSide.SELL if signal.direction == "long" else OrderSide.BUY
     out_order  = Order(symbol=signal.symbol, side=out_side, order_type=OrderType.MARKET, quantity=filled_qty)
     bars_out = [
-        Bar(signal.symbol, row.name, row.open, row.high, row.low, row.close,
-            row.volume, row.get("trade_count", 0), row.get("vwap", row.close))
+        Bar(signal.symbol, row.name, float(row.open), float(row.high), float(row.low), float(row.close),
+            float(row.volume), float(row.get("trade_count", 0)), float(row.get("vwap", row.close)))
         for _, row in exit_window.iterrows()
     ]
     res_out    = OrderRouter(venues=venues_out, strategy=SmartStrategy()).submit(out_order, bars_out)
@@ -164,7 +199,7 @@ def simulate_trade(signal: Signal, df_1min: pd.DataFrame, qty: int = 500) -> tup
             else (actual_entry - actual_exit) * filled_qty
 
     net = gross - entry_cost - exit_cost
-    return net, outcome
+    return round(net, 2), outcome, filled_qty
 
 
 # ---------------------------------------------------------------------------
@@ -172,33 +207,58 @@ def simulate_trade(signal: Signal, df_1min: pd.DataFrame, qty: int = 500) -> tup
 # ---------------------------------------------------------------------------
 
 def run(
+    data_path: Optional[str] = None,
     start: Optional[str] = None,
     end:   Optional[str] = None,
-    qty:   int = 500,
+    qty:   Optional[int] = None,
 ) -> None:
 
+    enforce_no_live_orders()
     log.info("=" * 65)
-    log.info("QQQ TRADER — self-trained HMM (no cross-market majority vote)")
+    log.info("QQQ TRADER — MATS Capital Configuration & Safety Guard")
+    log.info("  Starting Equity        : $%.2f", STARTING_EQUITY)
+    log.info("  Risk Budget per Trade  : %.1f%% ($%.2f)", RISK_BUDGET_PER_TRADE_PCT * 100.0, RISK_BUDGET_DOLLARS)
+    log.info("  Max Gross Exposure     : %.1f%% ($%.2f)", MAX_GROSS_EXPOSURE_PCT * 100.0, MAX_GROSS_EXPOSURE_DOLLARS)
+    log.info("  Cash Reserve Target    : %.1f%% ($%.2f)", CASH_RESERVE_TARGET_PCT * 100.0, CASH_RESERVE_TARGET_DOLLARS)
+    log.info("  Deployable Capital     : $%.2f", MAX_DEPLOYABLE_CAPITAL)
+    log.info("  Execution Mode         : %s", EXECUTION_MODE)
     log.info("=" * 65)
 
     # --- Load QQQ's own HMM ---
     hmm = load_qqq_model()
 
-    # --- Load QQQ data ---
-    loader     = DataLoader(QQQ_SYMBOL)
-    df_1min    = loader.load()
-    df_resampled = loader.resample(DEFAULT_TIMEFRAME)
-    df_features  = loader.compute_features(df_resampled)
+    # --- Determine data source ---
+    default_8yr = Path("Price Feed/QQQ_15min_2018-2026.csv")
+    if data_path:
+        csv_file = Path(data_path)
+    elif default_8yr.exists():
+        csv_file = default_8yr
+    else:
+        csv_file = Path("Price Feed/QQQ_1min_2024-2026.csv")
+
+    log.info("Loading QQQ data from: %s", csv_file)
+    loader = DataLoader(QQQ_SYMBOL, csv_path=csv_file)
+    df_raw = loader.load()
+
+    # Check if raw data is already 15-min
+    is_15min = "15min" in csv_file.name or (len(df_raw) > 1 and (df_raw.index[1] - df_raw.index[0]) >= pd.Timedelta(minutes=14))
+    if is_15min:
+        df_resampled = df_raw
+    else:
+        df_resampled = loader.resample(DEFAULT_TIMEFRAME)
+
+    df_features = loader.compute_features(df_resampled)
+    df_bars_for_sim = df_raw
 
     # --- Optional date filter ---
     if start:
         ts = pd.to_datetime(start, utc=True)
         df_features = df_features[df_features.index >= ts]
-        df_1min     = df_1min[df_1min.index >= ts]
+        df_bars_for_sim = df_bars_for_sim[df_bars_for_sim.index >= ts]
     if end:
         te = pd.to_datetime(end, utc=True)
         df_features = df_features[df_features.index <= te]
-        df_1min     = df_1min[df_1min.index <= te]
+        df_bars_for_sim = df_bars_for_sim[df_bars_for_sim.index <= te]
 
     log.info(
         "QQQ data: %d 15-min bars | %s → %s",
@@ -224,10 +284,10 @@ def run(
     log.info("Signals generated: %d", len(signals))
 
     # --- Simulate trades ---
-    log.info("-" * 70)
-    log.info("%-24s %-6s %-14s %-9s %-8s %-6s %-10s",
-             "Timestamp", "Dir", "Rule", "Entry", "ATR", "Exit", "Net PnL")
-    log.info("-" * 70)
+    log.info("-" * 75)
+    log.info("%-24s %-6s %-14s %-9s %-6s %-8s %-6s %-10s",
+             "Timestamp", "Dir", "Rule", "Entry", "Qty", "ATR", "Exit", "Net PnL")
+    log.info("-" * 75)
 
     results     = []
     total_pnl   = 0.0
@@ -235,10 +295,20 @@ def run(
     losses      = 0
     gross_gains = 0.0
     gross_losses = 0.0
+    current_equity = STARTING_EQUITY
+    current_cash   = STARTING_EQUITY
 
     for sig in signals:
-        net, outcome = simulate_trade(sig, df_1min, qty=qty)
+        net, outcome, filled_qty = simulate_trade(
+            sig, df_bars_for_sim, qty=qty, is_15min=is_15min,
+            equity=current_equity, cash=current_cash,
+        )
 
+        if outcome in ("risk_budget_exceeded", "insufficient_data"):
+            continue
+
+        current_equity += net
+        current_cash   += net
         total_pnl += net
         if net > 0:
             wins += 1
@@ -247,11 +317,14 @@ def run(
             losses += 1
             gross_losses += abs(net)
 
+        trade_dt = pd.to_datetime(sig.timestamp, utc=True)
         results.append({
             "timestamp":   sig.timestamp,
+            "year":        trade_dt.year,
             "direction":   sig.direction,
             "rule":        sig.rule,
             "regime":      sig.regime,
+            "qty":         filled_qty,
             "entry":       sig.entry_price,
             "stop":        sig.stop_price,
             "tp":          sig.tp_price,
@@ -259,22 +332,24 @@ def run(
             "outcome":     outcome,
             "net_pnl":     round(net, 2),
             "running_pnl": round(total_pnl, 2),
+            "equity":      round(current_equity, 2),
         })
 
         pnl_str = f"+${net:,.2f}" if net >= 0 else f"-${abs(net):,.2f}"
         log.info(
-            "%-24s %-6s %-14s $%-8.2f %-8.4f %-6s %s",
+            "%-24s %-6s %-14s $%-8.2f %-6d %-8.4f %-6s %s",
             sig.timestamp[:19],
             sig.direction.upper(),
             sig.rule[:14],
             sig.entry_price,
+            filled_qty,
             sig.atr,
             outcome.upper(),
             pnl_str,
         )
 
     # --- Summary ---
-    n  = len(signals)
+    n  = len(results)
     win_rate      = wins / n * 100 if n else 0
     profit_factor = gross_gains / gross_losses if gross_losses > 0 else float("inf")
 
@@ -282,7 +357,10 @@ def run(
     log.info("SUMMARY — QQQ (Nasdaq-100 ETF)")
     log.info("  Symbol         : QQQ")
     log.info("  Regime model   : QQQ self-trained HMM")
-    log.info("  Total signals  : %d", n)
+    log.info("  Data source    : %s", csv_file)
+    log.info("  Starting Equity: $%.2f", STARTING_EQUITY)
+    log.info("  Final Equity   : $%.2f", current_equity)
+    log.info("  Executed Trades: %d (of %d signals)", n, len(signals))
     log.info("  Wins           : %d", wins)
     log.info("  Losses         : %d", losses)
     log.info("  Win Rate       : %.1f%%", win_rate)
@@ -290,21 +368,41 @@ def run(
     log.info("  Gross Losses   : -$%.2f", gross_losses)
     log.info("  Profit Factor  : %.2f", profit_factor)
     log.info("  Net PnL        : $%.2f", total_pnl)
-    log.info("  Qty per trade  : %d shares", qty)
+    log.info("  Sizing Model   : %s", f"Fixed {qty} shares" if qty else "Dynamic MATS (1% / $50 risk)")
     log.info("=" * 65)
 
+    df_res = pd.DataFrame(results)
+    if "year" in df_res.columns and df_res["year"].nunique() > 1:
+        log.info("\nANNUAL PERFORMANCE BREAKDOWN:")
+        log.info(f"{'Year':<6} {'Trades':<8} {'Wins':<6} {'Losses':<8} {'Win Rate':<10} {'Net PnL ($)':<14} {'Profit Factor':<12}")
+        log.info("-" * 65)
+        for year, group in df_res.groupby("year"):
+            y_trades = len(group)
+            y_wins = (group["net_pnl"] > 0).sum()
+            y_losses = (group["net_pnl"] < 0).sum()
+            y_wr = y_wins / y_trades * 100 if y_trades else 0.0
+            y_pnl = group["net_pnl"].sum()
+            y_gains = group[group["net_pnl"] > 0]["net_pnl"].sum()
+            y_loss = group[group["net_pnl"] < 0]["net_pnl"].abs().sum()
+            y_pf = y_gains / y_loss if y_loss > 0 else (float("inf") if y_gains > 0 else 0.0)
+            log.info(f"{year:<6} {y_trades:<8} {y_wins:<6} {y_losses:<8} {y_wr:>6.1f}%    {y_pnl:>12,.2f}   {y_pf:>10.2f}")
+        log.info("=" * 65)
+
     # --- Save trade log ---
-    out_path = Path("results") / "qqq_trades.csv"
-    out_path.parent.mkdir(exist_ok=True)
-    pd.DataFrame(results).to_csv(out_path, index=False)
-    log.info("Trade log saved → %s", out_path)
+    out_dir = Path("results")
+    out_dir.mkdir(exist_ok=True)
+    df_res.to_csv(out_dir / "qqq_trades.csv", index=False)
+    if is_15min and len(df_raw) > 20000:
+        df_res.to_csv(out_dir / "qqq_8yr_trades.csv", index=False)
+    log.info("Trade log saved → %s", out_dir / "qqq_trades.csv")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Trade QQQ using QQQ-specific self-trained HMM.")
+    parser.add_argument("--data",  type=str, default=None, help="Path to CSV (default: 8-year 15min data if present)")
     parser.add_argument("--start", type=str, default=None, help="Start date e.g. 2025-01-01")
     parser.add_argument("--end",   type=str, default=None, help="End date   e.g. 2026-09-27")
-    parser.add_argument("--qty",   type=int, default=500,  help="Shares per trade (default 500)")
+    parser.add_argument("--qty",   type=int, default=None, help="Shares per trade (default: dynamic MATS sizing based on $50 risk)")
     args = parser.parse_args()
 
-    run(start=args.start, end=args.end, qty=args.qty)
+    run(data_path=args.data, start=args.start, end=args.end, qty=args.qty)

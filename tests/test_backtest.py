@@ -18,6 +18,8 @@ from order_router.backtest import BacktestEngine, STRATEGY_ORDER
 from order_router.models import OrderSide
 
 CSV_PATH = os.path.join(os.path.dirname(__file__), "..", "AAPL_1min_2024-2026.csv")
+if not os.path.exists(CSV_PATH):
+    CSV_PATH = os.path.join(os.path.dirname(__file__), "..", "Price Feed", "AAPL_1min_2024-2026.csv")
 TINY_WINDOWS = 5   # keep tests fast
 
 

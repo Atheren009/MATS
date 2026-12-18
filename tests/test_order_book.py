@@ -42,6 +42,8 @@ from order_router.price_feed import PriceFeed
 # ---------------------------------------------------------------------------
 
 CSV_PATH = os.path.join(os.path.dirname(__file__), "..", "AAPL_1min_2024-2026.csv")
+if not os.path.exists(CSV_PATH):
+    CSV_PATH = os.path.join(os.path.dirname(__file__), "..", "Price Feed", "AAPL_1min_2024-2026.csv")
 
 
 @pytest.fixture(scope="module")
