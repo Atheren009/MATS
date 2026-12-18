@@ -1,0 +1,57 @@
+{
+  "SPY": {
+    "policy_v": {
+      "n": 5416,
+      "sharpe": 0.7514,
+      "sharpe_ci_lo": -1.2402,
+      "sharpe_ci_hi": 2.617,
+      "max_dd": 0.14682,
+      "cagr": 0.1397
+    },
+    "buy_and_hold": {
+      "n_bars": 5416,
+      "sharpe": 1.0469,
+      "sharpe_ci_lo": -0.9707,
+      "sharpe_ci_hi": 2.9837,
+      "max_dd": 0.099831,
+      "cagr": 0.1484
+    },
+    "tvm_static": {
+      "n_bars": 5416,
+      "sharpe": 0.3704,
+      "sharpe_ci_lo": -1.7236,
+      "sharpe_ci_hi": 2.401,
+      "max_dd": 0.128702,
+      "cagr": 0.0581
+    },
+    "n_holdout_bars": 5416
+  },
+  "QQQ": {
+    "policy_v": {
+      "n": 3177,
+      "sharpe": 1.4424,
+      "sharpe_ci_lo": -1.3311,
+      "sharpe_ci_hi": 4.118,
+      "max_dd": 0.15793,
+      "cagr": 0.3299
+    },
+    "buy_and_hold": {
+      "n_bars": 3177,
+      "sharpe": 1.6928,
+      "sharpe_ci_lo": -0.9986,
+      "sharpe_ci_hi": 4.1713,
+      "max_dd": 0.130426,
+      "cagr": 0.3595
+    },
+    "tvm_static": {
+      "n_bars": 3177,
+      "sharpe": 1.1037,
+      "sharpe_ci_lo": -1.6297,
+      "sharpe_ci_hi": 3.6055,
+      "max_dd": 0.142757,
+      "cagr": 0.21
+    },
+    "n_holdout_bars": 3177
+  },
+  "elapsed": 24.5
+}

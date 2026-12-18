@@ -1,0 +1,34 @@
+{
+  "symbol": "QQQ",
+  "n_blocks": 14,
+  "vol_blocks": 14,
+  "dir_blocks": 14,
+  "vol_head": {
+    "passed": 1,
+    "metric_name": "spearman_rank_corr",
+    "metric_value": 0.6403,
+    "metric_ci_lo": 0.5372,
+    "metric_ci_hi": 0.6243,
+    "benchmark_metric": 0.4073,
+    "accuracy": null,
+    "accuracy_ci_lo": null,
+    "accuracy_ci_hi": null,
+    "majority_baseline": null,
+    "brier_score": null,
+    "reason": "CI excludes 0 -- vol head PASSES"
+  },
+  "dir_head": {
+    "passed": 0,
+    "metric_name": "spearman_ic",
+    "metric_value": 0.0112,
+    "metric_ci_lo": -0.0147,
+    "metric_ci_hi": 0.0359,
+    "benchmark_metric": null,
+    "accuracy": 0.5181,
+    "accuracy_ci_lo": 0.5052,
+    "accuracy_ci_hi": 0.531,
+    "majority_baseline": 0.543,
+    "brier_score": 0.2547,
+    "reason": "IC=0.0112 CI=[-0.0147,0.0359]  acc=0.5181 vs baseline=0.5430  Brier=0.2547  FAILS"
+  }
+}

@@ -31,20 +31,30 @@ REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
 _alpaca_api_key    = os.getenv("ALPACA_API_KEY")
 _alpaca_secret_key = os.getenv("ALPACA_SECRET_KEY")
 
-if not _alpaca_api_key:
-    raise RuntimeError(
-        "Environment variable ALPACA_API_KEY is not set. "
-        "Export it before starting the trading system."
-    )
-if not _alpaca_secret_key:
-    raise RuntimeError(
-        "Environment variable ALPACA_SECRET_KEY is not set. "
-        "Export it before starting the trading system."
-    )
-
-ALPACA_API_KEY    = _alpaca_api_key
-ALPACA_SECRET_KEY = _alpaca_secret_key
+# Keys are stored but NOT validated at import time.
+# Call validate_alpaca_credentials() before any live/paper broker call.
+ALPACA_API_KEY    = _alpaca_api_key or ""
+ALPACA_SECRET_KEY = _alpaca_secret_key or ""
 ALPACA_BASE_URL   = "https://paper-api.alpaca.markets"
+
+
+def validate_alpaca_credentials() -> None:
+    """Raise if Alpaca keys are missing or live URL is attempted. Call before any broker I/O."""
+    if not ALPACA_API_KEY:
+        raise RuntimeError(
+            "Environment variable ALPACA_API_KEY is not set. "
+            "Export it before starting the trading system."
+        )
+    if not ALPACA_SECRET_KEY:
+        raise RuntimeError(
+            "Environment variable ALPACA_SECRET_KEY is not set. "
+            "Export it before starting the trading system."
+        )
+    if "paper" not in ALPACA_BASE_URL.lower():
+        raise RuntimeError(
+            "CRITICAL SAFETY VIOLATION: ALPACA_BASE_URL is not pointed to paper trading. "
+            "Mode is strictly BACKTEST / PAPER TRADING ONLY. No live orders authorized."
+        )
 
 # ---------------------------------------------------------------------------
 # Symbols
@@ -90,13 +100,30 @@ YFINANCE_TICKERS: dict[str, str] = {
 }
 
 # ---------------------------------------------------------------------------
-# Trading Parameters
+# Capital Configuration & Risk Budgeting (MATS)
 # ---------------------------------------------------------------------------
 
-PAPER_EQUITY       = 5_000.0      # Software-enforced equity cap
-RISK_PER_TRADE_PCT = 0.25         # Capital-preservation default: $12.50 per $5k
-DEFAULT_TIMEFRAME  = "15min"
-MAX_DRAWDOWN_PCT   = 5.0          # Kill switch: halt trading if equity DD reaches 5%
+STARTING_EQUITY            = 5_000.00     # Starting equity: $5,000.00
+PAPER_EQUITY               = STARTING_EQUITY  # Software-enforced equity cap
+RISK_BUDGET_PER_TRADE_PCT  = 1.0          # Risk budget per trade: 1.0% ($50.00)
+RISK_PER_TRADE_PCT         = 1.0          # Backward-compatibility alias
+RISK_BUDGET_DOLLARS        = STARTING_EQUITY * (RISK_BUDGET_PER_TRADE_PCT / 100.0)  # $50.00
+
+MAX_GROSS_EXPOSURE_PCT     = 100.0        # Maximum gross exposure: 100% ($5,000.00)
+MAX_GROSS_EXPOSURE_DOLLARS = STARTING_EQUITY * (MAX_GROSS_EXPOSURE_PCT / 100.0)    # $5,000.00
+
+CASH_RESERVE_TARGET_PCT    = 10.0         # Cash reserve target: 10% ($500.00)
+CASH_RESERVE_TARGET_DOLLARS= STARTING_EQUITY * (CASH_RESERVE_TARGET_PCT / 100.0)   # $500.00
+
+MAX_DEPLOYABLE_CAPITAL     = STARTING_EQUITY - CASH_RESERVE_TARGET_DOLLARS         # $4,500.00
+
+# Execution & Safety Mode
+EXECUTION_MODE             = "BACKTEST / PAPER TRADING ONLY"
+TRADING_MODE               = EXECUTION_MODE
+LIVE_ORDERS_AUTHORIZED     = False        # Strictly no live orders authorized
+
+DEFAULT_TIMEFRAME          = "15min"
+MAX_DRAWDOWN_PCT           = 5.0          # Kill switch: halt trading if equity DD reaches 5%
 
 # ---------------------------------------------------------------------------
 # HMM Configuration
