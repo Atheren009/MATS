@@ -12,7 +12,6 @@ Covers 2015-01-01 to present (~11.8 years).
 from __future__ import annotations
 
 import logging
-import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -32,12 +31,18 @@ logging.basicConfig(
 log = logging.getLogger("fetch_dia_daily")
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from ml_system.config import (
+    ALPACA_API_KEY,
+    ALPACA_SECRET_KEY,
+    validate_alpaca_credentials,
+)
+
 PRICE_FEED_DIR = ROOT / "Price Feed"
 PRICE_FEED_DIR.mkdir(exist_ok=True)
 OUTPUT_FILE = PRICE_FEED_DIR / "DIA_daily_2015-2026.csv"
-
-API_KEY = os.getenv("ALPACA_API_KEY", "PKFQLQNP2YEP3TDBLBZK4KLOQR")
-SECRET_KEY = os.getenv("ALPACA_SECRET_KEY", "HDJDXuciMzoa9RfuLuEXRrcnS8k3pDcNmZY7qZMUzPZZ")
 
 
 def fetch_dia_daily() -> pd.DataFrame:
@@ -61,7 +66,8 @@ def fetch_dia_daily() -> pd.DataFrame:
         log.warning("2015 yfinance fetch warning: %s", exc)
 
     # 2. Fetch 2016-present via Alpaca SIP
-    client = StockHistoricalDataClient(API_KEY, SECRET_KEY)
+    validate_alpaca_credentials()
+    client = StockHistoricalDataClient(ALPACA_API_KEY, ALPACA_SECRET_KEY)
     now_utc = datetime.now(timezone.utc)
     sip_safe_end = now_utc - timedelta(days=2)
 

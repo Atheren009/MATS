@@ -11,7 +11,6 @@ Saves to:
 from __future__ import annotations
 
 import logging
-import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -31,14 +30,20 @@ logging.basicConfig(
 log = logging.getLogger("fetch_gold_5min")
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from ml_system.config import (
+    ALPACA_API_KEY,
+    ALPACA_SECRET_KEY,
+    validate_alpaca_credentials,
+)
+
 FEED_DIR = ROOT / "Price Feed"
 FEED_DIR.mkdir(exist_ok=True)
 
 GLD_OUTPUT = FEED_DIR / "GLD_5min_2023-2026.csv"
 GC_OUTPUT = FEED_DIR / "GC_5min_recent.csv"
-
-API_KEY = os.getenv("ALPACA_API_KEY", "PKFQLQNP2YEP3TDBLBZK4KLOQR")
-SECRET_KEY = os.getenv("ALPACA_SECRET_KEY", "HDJDXuciMzoa9RfuLuEXRrcnS8k3pDcNmZY7qZMUzPZZ")
 
 
 def fetch_gld_5min_from_2023(
@@ -46,7 +51,8 @@ def fetch_gld_5min_from_2023(
     end_date: datetime = datetime(2026, 10, 10, tzinfo=timezone.utc),
     chunk_days: int = 60,
 ) -> pd.DataFrame:
-    client = StockHistoricalDataClient(API_KEY, SECRET_KEY)
+    validate_alpaca_credentials()
+    client = StockHistoricalDataClient(ALPACA_API_KEY, ALPACA_SECRET_KEY)
     tf = TimeFrame(5, TimeFrameUnit.Minute)
     now_utc = datetime.now(timezone.utc)
     sip_safe_end = min(end_date, now_utc - timedelta(days=2))

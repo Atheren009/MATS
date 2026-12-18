@@ -49,6 +49,9 @@ Price\ Feed/*.csv
 # Trade output CSVs
 results/*.csv
 
+# Self-improve feature cache (regenerate on demand)
+selfimprove/cache/
+
 # ── OS ───────────────────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db

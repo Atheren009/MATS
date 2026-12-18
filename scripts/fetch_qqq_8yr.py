@@ -13,7 +13,6 @@ Covers 2018-10-12 to 2026-10-12.
 from __future__ import annotations
 
 import logging
-import os
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -34,14 +33,19 @@ logging.basicConfig(
 log = logging.getLogger("fetch_qqq_8yr")
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from ml_system.config import (
+    ALPACA_API_KEY,
+    ALPACA_SECRET_KEY,
+    validate_alpaca_credentials,
+)
+
 PRICE_FEED_DIR = ROOT / "Price Feed"
 PRICE_FEED_DIR.mkdir(exist_ok=True)
 
 OUTPUT_FILE = PRICE_FEED_DIR / "QQQ_15min_2018-2026.csv"
-
-# Credentials from environment or repo defaults
-API_KEY = os.getenv("ALPACA_API_KEY", "PKFQLQNP2YEP3TDBLBZK4KLOQR")
-SECRET_KEY = os.getenv("ALPACA_SECRET_KEY", "HDJDXuciMzoa9RfuLuEXRrcnS8k3pDcNmZY7qZMUzPZZ")
 
 
 def fetch_qqq_8_years(
@@ -50,7 +54,8 @@ def fetch_qqq_8_years(
     chunk_days: int = 90,
 ) -> pd.DataFrame:
     """Fetch 15-minute bars in chunks from Alpaca."""
-    client = StockHistoricalDataClient(API_KEY, SECRET_KEY)
+    validate_alpaca_credentials()
+    client = StockHistoricalDataClient(ALPACA_API_KEY, ALPACA_SECRET_KEY)
     tf = TimeFrame(15, TimeFrameUnit.Minute)
 
     all_dfs: list[pd.DataFrame] = []
