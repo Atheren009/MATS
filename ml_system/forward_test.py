@@ -18,10 +18,9 @@ Usage:
 import argparse
 import logging
 from datetime import datetime, timezone
-import sys
 from concurrent.futures import ThreadPoolExecutor
 
-from ml_system.config import ALL_SYMBOLS, DEFAULT_TIMEFRAME, DATA_DIR, MODEL_DIR
+from ml_system.config import ALL_SYMBOLS, DEFAULT_TIMEFRAME, MODEL_DIR
 from ml_system.data.alpaca_fetcher import AlpacaFetcher
 from ml_system.data.loader import DataLoader
 from ml_system.models.hmm_regime import RegimeHMM
@@ -34,6 +33,10 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s - %(message)s"
 )
 log = logging.getLogger("forward_test")
+
+
+def _parse_utc_date(value: str | None) -> datetime | None:
+    return datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=timezone.utc) if value else None
 
 
 def process_symbol(
@@ -132,8 +135,8 @@ def process_symbol(
             model_path=str(MODEL_DIR / f"hmm_{symbol}.pkl"),
         )
         
-        long_sigs = sum(1 for s in signals if s.direction == "long")
-        short_sigs = sum(1 for s in signals if s.direction == "short")
+        long_sigs = sum(signal.direction == "long" for signal in signals)
+        short_sigs = sum(signal.direction == "short" for signal in signals)
         
         regime_counts = regimes.value_counts().to_dict()
         
@@ -169,8 +172,8 @@ def main():
 
     symbols = ALL_SYMBOLS if args.symbol.lower() == "all" else [args.symbol.upper()]
     
-    start_date = datetime.strptime(args.start, "%Y-%m-%d").replace(tzinfo=timezone.utc) if args.start else None
-    end_date = datetime.strptime(args.end, "%Y-%m-%d").replace(tzinfo=timezone.utc) if args.end else None
+    start_date = _parse_utc_date(args.start)
+    end_date = _parse_utc_date(args.end)
 
     # Run concurrently for multiple symbols
     with ThreadPoolExecutor(max_workers=len(symbols)) as executor:
